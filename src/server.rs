@@ -6,9 +6,9 @@ use rmcp::{
     ServerHandler,
     handler::server::router::tool::ToolRouter,
     model::{
-        AnnotateAble, Implementation, ListResourcesResult, PaginatedRequestParam, RawResource,
-        ReadResourceRequestParam, ReadResourceResult, ResourceContents, ServerCapabilities,
-        ServerInfo,
+        Implementation, ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams,
+        ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
+        ServerConfig,
     },
     service::RequestContext,
 };
@@ -65,42 +65,38 @@ impl GyazoServer {
     }
 }
 
-#[rmcp::tool_handler]
+#[rmcp::tool_handler(router = self.tool_router)]
 impl ServerHandler for GyazoServer {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         let has_saved_token = self
             .app_state
             .auth_state_snapshot()
             .map(|state| state.has_saved_oauth_token())
             .unwrap_or(false);
 
-        ServerInfo {
-            capabilities: ServerCapabilities::builder()
+        let instructions = if has_saved_token {
+            "Gyazo 向けのローカル HTTP MCP サーバーは利用可能です。利用可能な tools は gyazo_whoami、gyazo_search、gyazo_list_images、gyazo_get_image、gyazo_delete_image、gyazo_get_latest_image、gyazo_upload_image、gyazo_get_oembed_metadata です。Resources は gyazo-mcp:///image_id 形式で利用できます。保存済みの OAuth token を検出しました。"
+        } else {
+            "Gyazo 向けのローカル HTTP MCP サーバーは利用可能です。利用可能な tools は gyazo_whoami、gyazo_search、gyazo_list_images、gyazo_get_image、gyazo_delete_image、gyazo_get_latest_image、gyazo_upload_image、gyazo_get_oembed_metadata です。Resources は gyazo-mcp:///image_id 形式で利用できます。"
+        }
+        .to_string();
+
+        ServerConfig::new(
+            ServerCapabilities::builder()
                 .enable_tools()
                 .enable_resources()
                 .build(),
-            instructions: Some(
-                if has_saved_token {
-                    "Gyazo 向けのローカル HTTP MCP サーバーは利用可能です。利用可能な tools は gyazo_whoami、gyazo_search、gyazo_list_images、gyazo_get_image、gyazo_delete_image、gyazo_get_latest_image、gyazo_upload_image、gyazo_get_oembed_metadata です。Resources は gyazo-mcp:///image_id 形式で利用できます。保存済みの OAuth token を検出しました。"
-                } else {
-                    "Gyazo 向けのローカル HTTP MCP サーバーは利用可能です。利用可能な tools は gyazo_whoami、gyazo_search、gyazo_list_images、gyazo_get_image、gyazo_delete_image、gyazo_get_latest_image、gyazo_upload_image、gyazo_get_oembed_metadata です。Resources は gyazo-mcp:///image_id 形式で利用できます。"
-                }
-                .to_string(),
-            ),
-            server_info: Implementation {
-                name: env!("CARGO_PKG_NAME").into(),
-                title: None,
-                version: env!("CARGO_PKG_VERSION").into(),
-                icons: None,
-                website_url: None,
-            },
-            ..Default::default()
-        }
+        )
+        .with_instructions(instructions)
+        .with_server_info(Implementation::new(
+            env!("CARGO_PKG_NAME"),
+            env!("CARGO_PKG_VERSION"),
+        ))
     }
 
     async fn list_resources(
         &self,
-        _request: Option<PaginatedRequestParam>,
+        _request: Option<PaginatedRequestParams>,
         context: RequestContext<rmcp::service::RoleServer>,
     ) -> Result<ListResourcesResult, rmcp::ErrorData> {
         let session = self.authorized_session_for_request(&context).await?;
@@ -108,37 +104,29 @@ impl ServerHandler for GyazoServer {
             .await
             .map_err(internal_error)?;
 
-        Ok(ListResourcesResult {
-            resources: listed
+        Ok(ListResourcesResult::with_all_items(
+            listed
                 .images
                 .into_iter()
                 .filter(|image| !image.image_id.trim().is_empty())
                 .map(|image| {
-                    RawResource {
-                        uri: create_image_resource_uri(&image.image_id),
-                        name: image
-                            .metadata
-                            .as_ref()
-                            .and_then(|m| m.title.clone())
-                            .unwrap_or_else(|| image.image_id.clone()),
-                        title: None,
-                        description: None,
-                        mime_type: Some(format!("image/{}", image.image_type)),
-                        size: None,
-                        icons: None,
-                    }
-                    .no_annotation()
+                    let name = image
+                        .metadata
+                        .as_ref()
+                        .and_then(|m| m.title.clone())
+                        .unwrap_or_else(|| image.image_id.clone());
+                    Resource::new(create_image_resource_uri(&image.image_id), name)
+                        .with_mime_type(format!("image/{}", image.image_type))
                 })
                 .collect(),
-            next_cursor: None,
-        })
+        ))
     }
 
     async fn read_resource(
         &self,
-        request: ReadResourceRequestParam,
+        request: ReadResourceRequestParams,
         context: RequestContext<rmcp::service::RoleServer>,
-    ) -> Result<ReadResourceResult, rmcp::ErrorData> {
+    ) -> Result<ReadResourceResponse, rmcp::ErrorData> {
         let session = self.authorized_session_for_request(&context).await?;
         let image_id = extract_image_id_from_resource_uri(&request.uri).map_err(internal_error)?;
         let image = get_image(&session.record.backend_access_token, &image_id)
@@ -156,22 +144,21 @@ impl ServerHandler for GyazoServer {
             .map_err(internal_error)?;
         let metadata_markdown = format_image_metadata_markdown(&image);
 
-        Ok(ReadResourceResult {
-            contents: vec![
-                ResourceContents::BlobResourceContents {
-                    uri: request.uri.clone(),
-                    mime_type: Some(image_binary.mime_type),
-                    blob: image_binary.data,
-                    meta: None,
-                },
-                ResourceContents::TextResourceContents {
-                    uri: request.uri,
-                    mime_type: Some("text/plain".to_string()),
-                    text: metadata_markdown,
-                    meta: None,
-                },
-            ],
-        })
+        Ok(ReadResourceResult::new(vec![
+            ResourceContents::BlobResourceContents {
+                uri: request.uri.clone(),
+                mime_type: Some(image_binary.mime_type),
+                blob: image_binary.data,
+                meta: None,
+            },
+            ResourceContents::TextResourceContents {
+                uri: request.uri,
+                mime_type: Some("text/plain".to_string()),
+                text: metadata_markdown,
+                meta: None,
+            },
+        ])
+        .into())
     }
 }
 

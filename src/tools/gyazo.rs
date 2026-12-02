@@ -2,7 +2,7 @@ use anyhow::Result;
 use rmcp::{
     ErrorData as McpError,
     handler::server::wrapper::Parameters,
-    model::{CallToolResult, Content},
+    model::{CallToolResult, ContentBlock},
     service::RequestContext,
 };
 use schemars::JsonSchema;
@@ -188,8 +188,8 @@ impl GyazoServer {
             .map_err(internal_error)?;
 
         Ok(CallToolResult::success(vec![
-            Content::image(binary.data, binary.mime_type),
-            Content::text(serde_json::to_string_pretty(&image).map_err(internal_error)?),
+            ContentBlock::image(binary.data, binary.mime_type),
+            ContentBlock::text(serde_json::to_string_pretty(&image).map_err(internal_error)?),
         ]))
     }
 
@@ -360,7 +360,7 @@ fn select_image_ref(args: GyazoGetImageArgs) -> Result<String, McpError> {
 
 fn json_result<T: serde::Serialize>(value: T) -> Result<CallToolResult, McpError> {
     let text = serde_json::to_string_pretty(&value).map_err(internal_error)?;
-    Ok(CallToolResult::success(vec![Content::text(text)]))
+    Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
 }
 
 fn internal_error(error: impl std::fmt::Display) -> McpError {
