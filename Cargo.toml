@@ -2,6 +2,7 @@
 name = "gyazo-mcp-server"
 version = "0.8.0"
 edition = "2024"
+rust-version = "1.89"
 description = "Local MCP server for Gyazo with HTTP and stdio transport support"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
