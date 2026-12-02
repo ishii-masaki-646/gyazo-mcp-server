@@ -288,6 +288,22 @@ fn service_runtime_port_hint() -> Result<u16> {
     Ok(0)
 }
 
+/// `/mcp` の Streamable HTTP サービスを組み立てる。
+///
+/// rmcp は `Host` ヘッダーを検証し、許可リストにないホストを 403 で拒否する。
+/// 既定の許可リストはループバックのみのため、`bind_address` / `base_url` から導いた
+/// 許可ホストを渡す (Docker や LAN 向けの公開で別のホスト名からアクセスできるようにする)。
+fn build_mcp_service(
+    app_state: Arc<AppState>,
+    runtime_config: &RuntimeConfig,
+) -> StreamableHttpService<GyazoServer, LocalSessionManager> {
+    StreamableHttpService::new(
+        move || GyazoServer::new(app_state.clone()).map_err(io::Error::other),
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default().with_allowed_hosts(runtime_config.allowed_hosts()),
+    )
+}
+
 async fn run_http_server(app_state: Arc<AppState>, runtime_config: RuntimeConfig) -> Result<()> {
     // 起動時にキャッシュを温めておく
     let has_verified = mcp_oauth::get_verified_session(app_state.as_ref())
@@ -297,13 +313,7 @@ async fn run_http_server(app_state: Arc<AppState>, runtime_config: RuntimeConfig
         tracing::info!("保存済みトークンで Gyazo API と疎通確認できました");
     }
 
-    let service_app_state = app_state.clone();
-    let service: StreamableHttpService<GyazoServer, LocalSessionManager> =
-        StreamableHttpService::new(
-            move || GyazoServer::new(service_app_state.clone()).map_err(io::Error::other),
-            Arc::new(LocalSessionManager::default()),
-            StreamableHttpServerConfig::default(),
-        );
+    let service = build_mcp_service(app_state.clone(), &runtime_config);
     let mcp_routes = Router::new()
         .nest_service(runtime_config.mcp_path(), service)
         .route_layer(middleware::from_fn_with_state(
@@ -420,7 +430,10 @@ mod tests {
     use axum::http::StatusCode;
     use tokio::time::timeout;
 
-    use super::{complete_direct_auth, direct_auth_response_parts, finalize_stdio_auth_outcome};
+    use super::{
+        AppState, RuntimeConfig, build_mcp_service, complete_direct_auth,
+        direct_auth_response_parts, finalize_stdio_auth_outcome,
+    };
     // service_runtime_port_hint を参照する回帰テストは非 Windows 限定。
     // Windows ビルドでは下記 import が unused 警告になるので cfg ガードする。
     #[cfg(not(target_os = "windows"))]
@@ -534,5 +547,62 @@ mod tests {
         timeout(Duration::from_millis(100), waiter_two)
             .await
             .expect("2つ目の waiter も起きる必要があります");
+    }
+
+    /// `/mcp` に認証ミドルウェアなしで `initialize` を POST し、ステータスを返す。
+    async fn post_initialize_with_host(
+        runtime_config: &RuntimeConfig,
+        host: &str,
+    ) -> axum::http::StatusCode {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let app_state = Arc::new(AppState::new_for_test(RuntimeConfig::for_test()));
+        let service = build_mcp_service(app_state, runtime_config);
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+        let request = Request::builder()
+            .method("POST")
+            .uri("/")
+            .header("Host", host)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream")
+            .body(Body::from(body))
+            .expect("request を組み立てられませんでした");
+
+        service
+            .oneshot(request)
+            .await
+            .expect("service は Infallible のはずです")
+            .status()
+    }
+
+    #[tokio::test]
+    async fn mcp_service_accepts_loopback_host() {
+        let config = RuntimeConfig::for_test();
+
+        let status = post_initialize_with_host(&config, "127.0.0.1:18449").await;
+
+        assert_ne!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn mcp_service_rejects_unlisted_host() {
+        // 回帰テスト: rmcp 3 系は Host ヘッダーを検証する。許可リストにないホストは 403 になる
+        let config = RuntimeConfig::for_test();
+
+        let status = post_initialize_with_host(&config, "evil.example:18449").await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn mcp_service_accepts_host_from_explicit_base_url() {
+        // 回帰テスト: rmcp 0.8 は Host を検証しなかったため、LAN や別ホスト名で公開して
+        // いる構成が rmcp 3 系への更新で 403 にならないよう、base_url のホストを許可する
+        let config = RuntimeConfig::for_test_with_base_url("http://gyazo-mcp.lan:18449");
+
+        let status = post_initialize_with_host(&config, "gyazo-mcp.lan:18449").await;
+
+        assert_ne!(status, StatusCode::FORBIDDEN);
     }
 }

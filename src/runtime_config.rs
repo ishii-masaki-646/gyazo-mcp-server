@@ -113,6 +113,29 @@ impl RuntimeConfig {
         format!("http://{}:{}", host, self.tcp_port)
     }
 
+    /// `/mcp` が受け付ける `Host` ヘッダーのホスト名一覧。
+    ///
+    /// rmcp は DNS リバインディング対策として `Host` ヘッダーを検証し、許可リストに
+    /// ないホストを 403 で拒否する。ローカルのループバックに加えて、実際に公開する
+    /// `bind_address` と `base_url` のホストを許可する (ポート指定なしの項目は全ポートに一致する)。
+    pub(crate) fn allowed_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "::1"]
+            .iter()
+            .map(|host| (*host).to_string())
+            .collect();
+        if !self.bind_ip.is_unspecified() {
+            hosts.push(self.bind_ip.to_string());
+        }
+        if let Ok(url) = reqwest::Url::parse(&self.base_url())
+            && let Some(host) = url.host_str()
+        {
+            hosts.push(host.to_string());
+        }
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
+
     pub(crate) fn mcp_path(&self) -> &'static str {
         "/mcp"
     }
@@ -195,6 +218,14 @@ impl RuntimeConfig {
 
     pub(crate) fn oauth_callback_url(&self) -> String {
         format!("{}{}", self.base_url(), self.oauth_callback_path())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_base_url(base_url: &str) -> Self {
+        Self {
+            base_url: Some(base_url.to_string()),
+            ..Self::for_test()
+        }
     }
 
     #[cfg(test)]
@@ -1005,6 +1036,65 @@ mod tests {
             oauth_callback_path: "/oauth/callback".to_string(),
             rust_log: None,
         }
+    }
+
+    #[test]
+    fn allowed_hosts_contains_loopback_by_default() {
+        let config = make_config(IpAddr::V4(Ipv4Addr::LOCALHOST), None, 18449);
+        let hosts = config.allowed_hosts();
+        for expected in ["localhost", "127.0.0.1", "::1"] {
+            assert!(hosts.iter().any(|host| host == expected), "{expected}");
+        }
+    }
+
+    #[test]
+    fn allowed_hosts_is_never_empty_because_empty_allows_every_host() {
+        // rmcp は許可リストが空だと全ホストを許可してしまうため、空にならないことを保証する
+        let config = make_config(IpAddr::V4(Ipv4Addr::UNSPECIFIED), None, 18449);
+        assert!(!config.allowed_hosts().is_empty());
+    }
+
+    #[test]
+    fn allowed_hosts_does_not_contain_unspecified_bind_address() {
+        let config = make_config(IpAddr::V4(Ipv4Addr::UNSPECIFIED), None, 18449);
+        assert!(!config.allowed_hosts().iter().any(|host| host == "0.0.0.0"));
+    }
+
+    #[test]
+    fn allowed_hosts_includes_bind_ip_when_not_unspecified() {
+        let config = make_config(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 100)), None, 18449);
+        assert!(
+            config
+                .allowed_hosts()
+                .iter()
+                .any(|host| host == "192.168.1.100")
+        );
+    }
+
+    #[test]
+    fn allowed_hosts_includes_explicit_base_url_host() {
+        // コンテナで 0.0.0.0 にバインドし、LAN 向けの base_url を明示した場合
+        let config = make_config(
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            Some("https://gyazo-mcp.example.internal:8443/"),
+            18449,
+        );
+        let hosts = config.allowed_hosts();
+        assert!(
+            hosts
+                .iter()
+                .any(|host| host == "gyazo-mcp.example.internal")
+        );
+        assert!(hosts.iter().any(|host| host == "localhost"));
+    }
+
+    #[test]
+    fn allowed_hosts_has_no_duplicates() {
+        let config = make_config(IpAddr::V4(Ipv4Addr::LOCALHOST), None, 18449);
+        let hosts = config.allowed_hosts();
+        let mut unique = hosts.clone();
+        unique.dedup();
+        assert_eq!(hosts, unique);
     }
 
     #[test]
