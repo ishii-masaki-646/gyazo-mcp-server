@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0 - 2026-12-02
+
+MCP SDK (`rmcp`) を 0.8.5 から 3.12.0 に更新し、あわせて依存クレートを更新しました。後方互換のない変更を含むため、利用環境によっては下記の「移行時の注意」を確認してください。
+
+### 移行時の注意
+
+- `/mcp` が `Host` ヘッダーを検証するようになりました。`rmcp` 3 系が DNS リバインディング対策として、許可リストにないホストを 403 (`Forbidden: Host header is not allowed`) で拒否します。許可されるホストは、`localhost` / `127.0.0.1` / `::1`、`bind_address` (`0.0.0.0` と `::` を除く)、`base_url` のホストです。ローカル HTTP、Docker (`0.0.0.0` バインド)、`base_url` を明示した LAN 公開は、そのまま利用できます。`base_url` と異なる名前でアクセスする構成 (リバースプロキシが別のホスト名を転送する場合など) は、403 になります。
+- ソースからビルドする場合 (`cargo install` を含む) は、Rust 1.89 以上が必要です。依存クレートの要求バージョンが上がったためです。Docker イメージ、Homebrew、winget、GitHub Releases のバイナリを利用する場合は影響ありません。
+- tool の `inputSchema` の記述形式が、JSON Schema draft-07 から 2020-12 に変わりました。省略可能な引数は `nullable: true` ではなく `type: ["string", "null"]` のように表現され、`title` は出力されません。意味は同じで、tool 名、説明文、引数、戻り値は変わりません。
+- クライアントが MCP のプロトコルバージョン 2025-06-18 を要求した場合、これまでは 2025-03-26 を返していましたが、2025-06-18 を返すようになりました。
+
+### 変更内容
+
+- `rmcp` を 0.8.5 から 3.12.0 に更新し、API の変更に合わせて `server.rs` と `tools/gyazo.rs` を修正しました。
+- `sha2` を 0.10 から 0.11、`hmac` を 0.12 から 0.13、`base64` を 0.22 から 0.23、`dirs` を 6 から 7、`toml` を 0.8 から 1.2 に更新しました。`sha2` と `hmac` は、`digest` のバージョンが揃っている必要があるため、同時に更新しています。設定ディレクトリの場所や、保存済みの `config.toml` / `token.toml` の形式は変わりません。
+- `anyhow`、`arboard`、`axum`、`clap`、`inquire`、`open`、`schemars`、`serde`、`serde_json`、`tokio`、`unicode-width`、`uuid` を、それぞれ最新のマイナー・パッチバージョンに更新しました。
+- Dependabot の更新対象に Cargo の依存を追加しました。
+
 ## 0.7.1 - 2026-09-16
 
 - 保存済み OAuth token の `access_token` が空文字になっている場合に有効なトークンとして読み込んでしまい、Gyazo API (`users/me`) への疎通確認が常に 401 Unauthorized で失敗する不具合を修正しました。`load_token` で空文字を未認証として扱うようにしました。
