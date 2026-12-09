@@ -30,6 +30,17 @@
     }
   },
   {
+    "name": "gyazo_download_image",
+    "description": "画像 ID または Gyazo URL を指定して、画像本体をローカルのファイルとして保存します。画像本体は戻り値に含まれず、保存先の絶対パスとメタデータを返します。保存先はこの MCP サーバーが動作しているマシンです",
+    "parameters": {
+      "image_id": { "type": "string", "description": "画像 ID" },
+      "image_url": { "type": "string", "description": "Gyazo URL (gyazo.com, i.gyazo.com 等)" },
+      "directory": { "type": "string", "description": "保存先ディレクトリの絶対パス (存在するディレクトリ)", "required": true },
+      "file_name": { "type": "string", "description": "保存時のファイル名 (省略時は {image_id}.{拡張子})" },
+      "overwrite": { "type": "boolean", "description": "既存ファイルを上書きするか (省略時は上書きせずエラー)" }
+    }
+  },
+  {
     "name": "gyazo_delete_image",
     "description": "画像 ID または Gyazo URL を指定して 1 件の画像を削除します",
     "parameters": {

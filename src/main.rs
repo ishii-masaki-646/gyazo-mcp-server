@@ -2,6 +2,7 @@ mod app_state;
 mod auth;
 mod cli;
 mod gyazo_api;
+mod image_download;
 mod mcp_oauth;
 mod runtime_config;
 mod server;
