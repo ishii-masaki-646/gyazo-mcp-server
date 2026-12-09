@@ -15,6 +15,7 @@ use crate::{
         fetch_authenticated_user, fetch_image_as_base64, get_image, get_latest_image, get_oembed,
         list_images, search_images, upload_image, upload_image_from_file,
     },
+    image_download::{GyazoDownloadImageRequest, download_image_to_file},
     server::GyazoServer,
 };
 
@@ -35,6 +36,19 @@ struct GyazoSearchArgs {
 struct GyazoGetImageArgs {
     image_id: Option<String>,
     image_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct GyazoDownloadImageArgs {
+    image_id: Option<String>,
+    image_url: Option<String>,
+    /// 保存先ディレクトリへの絶対パス (存在するディレクトリのみ)
+    directory: String,
+    /// 保存時のファイル名。パス区切り文字 (`/` `\` `:`) や `..` は指定できない。
+    /// 省略時は `{image_id}.{拡張子}`。
+    file_name: Option<String>,
+    /// 既存ファイルを上書きするか。省略時は上書きせずエラーにする。
+    overwrite: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -151,6 +165,36 @@ impl GyazoServer {
             .map_err(internal_error)?;
 
         json_result(image)
+    }
+
+    #[rmcp::tool(
+        description = "画像 ID または Gyazo URL を指定して、画像本体をローカルのファイルとして保存します。画像本体 (base64) は戻り値に含まれないためトークン消費が少なく、保存したファイルをファイル読み取り機能 (Claude Code の Read など) で開くと画像の内容を確認できます。戻り値には保存先の絶対パス (saved_path)、MIME type、バイト数、画像のメタデータが含まれます。directory は存在するディレクトリの絶対パスを指定してください。file_name を省略すると {image_id}.{拡張子} で保存します。既存のファイルは既定では上書きせずエラーになり、上書きする場合は overwrite に true を指定します。保存先はこの MCP サーバーのプロセスが動作しているマシンのファイルシステムです (HTTP transport や Docker で利用する場合はクライアントの手元ではありません)。メタデータのみが必要な場合は gyazo_get_image を使用してください。"
+    )]
+    async fn gyazo_download_image(
+        &self,
+        request_context: RequestContext<rmcp::service::RoleServer>,
+        Parameters(args): Parameters<GyazoDownloadImageArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let session = self
+            .authorized_session_for_request(&request_context)
+            .await?;
+        let image_ref = select_image_ref(GyazoGetImageArgs {
+            image_id: args.image_id,
+            image_url: args.image_url,
+        })?;
+        let downloaded = download_image_to_file(
+            &session.record.backend_access_token,
+            GyazoDownloadImageRequest {
+                image_ref,
+                directory: args.directory,
+                file_name: args.file_name,
+                overwrite: args.overwrite.unwrap_or(false),
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+
+        json_result(downloaded)
     }
 
     #[rmcp::tool(description = "画像 ID または Gyazo URL を指定して 1 件の画像を削除します")]

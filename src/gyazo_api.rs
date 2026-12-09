@@ -448,7 +448,8 @@ pub(crate) async fn get_oembed(image_url: &str) -> Result<GyazoOEmbedResponse> {
     parse_json_response::<GyazoOEmbedResponse>(response, "Gyazo oEmbed").await
 }
 
-pub(crate) async fn fetch_image_as_base64(image_url: &str) -> Result<GyazoImageBinary> {
+/// 画像 URL からバイト列と MIME type を取得する。
+pub(crate) async fn fetch_image_bytes(image_url: &str) -> Result<(Vec<u8>, String)> {
     let response = reqwest::Client::new()
         .get(image_url)
         .send()
@@ -469,6 +470,12 @@ pub(crate) async fn fetch_image_as_base64(image_url: &str) -> Result<GyazoImageB
     if !status.is_success() {
         bail!("Gyazo 画像の取得に失敗しました (status {status})");
     }
+
+    Ok((bytes.to_vec(), mime_type))
+}
+
+pub(crate) async fn fetch_image_as_base64(image_url: &str) -> Result<GyazoImageBinary> {
+    let (bytes, mime_type) = fetch_image_bytes(image_url).await?;
 
     Ok(GyazoImageBinary {
         data: STANDARD.encode(bytes),

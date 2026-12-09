@@ -24,6 +24,7 @@ Gyazo 向けのローカル MCP サーバーです。`/mcp` の streamable HTTP 
 - `gyazo_search`
 - `gyazo_list_images`
 - `gyazo_get_image`
+- `gyazo_download_image`
 - `gyazo_delete_image`
 - `gyazo_get_latest_image`
 - `gyazo_upload_image`
