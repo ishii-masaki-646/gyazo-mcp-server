@@ -51,7 +51,7 @@ PAT は [Gyazo 開発者ページ](https://gyazo.com/api) で発行できます�
 | `gyazo_whoami` | 認証ユーザーの情報を取得 |
 | `gyazo_search` | キャプチャを全文検索 (Pro プラン) |
 | `gyazo_list_images` | 画像一覧を取得 |
-| `gyazo_get_image` | 画像 ID または URL で 1 件取得 |
+| `gyazo_get_image` | 画像 ID または URL で 1 件取得 (`include_image` で画像本体も返却) |
 | `gyazo_download_image` | 画像をローカルのファイルとして保存 |
 | `gyazo_delete_image` | 画像を削除 |
 | `gyazo_get_latest_image` | 最新の画像を取得 |

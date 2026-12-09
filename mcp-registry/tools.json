@@ -23,10 +23,11 @@
   },
   {
     "name": "gyazo_get_image",
-    "description": "画像 ID または Gyazo URL を指定して 1 件の画像を取得します",
+    "description": "画像 ID または Gyazo URL を指定して 1 件の画像を取得します。既定ではメタデータのみを返し、include_image に true を指定すると画像本体も返します",
     "parameters": {
       "image_id": { "type": "string", "description": "画像 ID" },
-      "image_url": { "type": "string", "description": "Gyazo URL (gyazo.com, i.gyazo.com 等)" }
+      "image_url": { "type": "string", "description": "Gyazo URL (gyazo.com, i.gyazo.com 等)" },
+      "include_image": { "type": "boolean", "description": "画像本体 (image content) も返すか (省略時はメタデータのみ。トークンを消費します)" }
     }
   },
   {
