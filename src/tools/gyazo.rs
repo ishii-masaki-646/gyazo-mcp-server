@@ -39,6 +39,15 @@ struct GyazoGetImageArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct GyazoGetImageToolArgs {
+    image_id: Option<String>,
+    image_url: Option<String>,
+    /// true を指定すると、メタデータに加えて画像本体 (image content) も返す。
+    /// 画像本体の分だけトークンを消費するため、省略時 (false) はメタデータのみ返す。
+    include_image: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct GyazoDownloadImageArgs {
     image_id: Option<String>,
     image_url: Option<String>,
@@ -149,22 +158,40 @@ impl GyazoServer {
     }
 
     #[rmcp::tool(
-        description = "画像 ID または Gyazo URL を指定して 1 件の画像を取得します。戻り値に含まれる resource_uri (gyazo-mcp:///{image_id}) を MCP read_resource に渡すと、画像本体のバイナリを取得できます。"
+        description = "画像 ID または Gyazo URL を指定して 1 件の画像を取得します。既定ではメタデータのみを返し、戻り値に含まれる resource_uri (gyazo-mcp:///{image_id}) を MCP read_resource に渡すと、画像本体のバイナリを取得できます。MCP resource を読み出せないクライアント (Claude Desktop の通常チャットなど) で画像の内容を確認したい場合は、include_image に true を指定すると、メタデータに加えて画像本体 (image content) も返します。画像本体の分だけトークンを消費するため、必要なときだけ指定してください。ローカルのファイルとして保存したい場合は gyazo_download_image を使用してください。"
     )]
     async fn gyazo_get_image(
         &self,
         request_context: RequestContext<rmcp::service::RoleServer>,
-        Parameters(args): Parameters<GyazoGetImageArgs>,
+        Parameters(args): Parameters<GyazoGetImageToolArgs>,
     ) -> Result<CallToolResult, McpError> {
         let session = self
             .authorized_session_for_request(&request_context)
             .await?;
-        let image_ref = select_image_ref(args)?;
+        let include_image = args.include_image.unwrap_or(false);
+        let image_ref = select_image_ref(GyazoGetImageArgs {
+            image_id: args.image_id,
+            image_url: args.image_url,
+        })?;
         let image = get_image(&session.record.backend_access_token, &image_ref)
             .await
             .map_err(internal_error)?;
 
-        json_result(image)
+        if !include_image {
+            return json_result(image);
+        }
+
+        let image_url = image.url.as_deref().ok_or_else(|| {
+            internal_error("この画像の URL を取得できませんでした (画像本体を返せません)")
+        })?;
+        let binary = fetch_image_as_base64(image_url)
+            .await
+            .map_err(internal_error)?;
+
+        Ok(CallToolResult::success(vec![
+            ContentBlock::image(binary.data, binary.mime_type),
+            ContentBlock::text(serde_json::to_string_pretty(&image).map_err(internal_error)?),
+        ]))
     }
 
     #[rmcp::tool(
@@ -414,9 +441,24 @@ fn internal_error(error: impl std::fmt::Display) -> McpError {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_OEMBED_IMG_ALT, build_oembed_discovery_link, build_oembed_img_tag,
-        escape_html_attribute, percent_encode_query_value,
+        DEFAULT_OEMBED_IMG_ALT, GyazoGetImageToolArgs, build_oembed_discovery_link,
+        build_oembed_img_tag, escape_html_attribute, percent_encode_query_value,
     };
+
+    #[test]
+    fn get_image_tool_args_default_to_metadata_only() {
+        // include_image を省略した場合は None となり、ツール側で false (メタデータのみ)
+        // として扱われる。既存クライアントの戻り値を変えないための不変条件。
+        let args: GyazoGetImageToolArgs =
+            serde_json::from_value(serde_json::json!({ "image_id": "abc" })).unwrap();
+        assert_eq!(args.include_image, None);
+        assert!(!args.include_image.unwrap_or(false));
+
+        let args: GyazoGetImageToolArgs =
+            serde_json::from_value(serde_json::json!({ "image_id": "abc", "include_image": true }))
+                .unwrap();
+        assert_eq!(args.include_image, Some(true));
+    }
 
     #[test]
     fn build_oembed_img_tag_uses_url_dimensions_and_alt() {
