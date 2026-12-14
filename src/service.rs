@@ -402,10 +402,19 @@ fn has_systemd_user_manager() -> bool {
 }
 
 #[cfg(target_os = "linux")]
+fn environment_file_line(path: &std::path::Path) -> String {
+    // EnvironmentFile= は行の残り全体を 1 つのファイル名として読むので、空白が入っていても分割されない。
+    // 先頭の `-`（ファイルが無くても失敗にしない）のあとにダブルクォートを置くと、systemd は
+    // `"/...` で始まるものを絶対パスと見なさず、"path is not absolute, ignoring" として無視する
+    // （`"-/...` でも同じ）。そのため、引用符は付けない。
+    format!("EnvironmentFile=-{}", path.display())
+}
+
+#[cfg(target_os = "linux")]
 fn generate_systemd_unit(binary: &std::path::Path) -> String {
-    // systemd unit ではパス中の空白が分割されるため、ダブルクォートで囲む
+    // ExecStart= は空白でコマンドと引数に分割されるため、パス全体をダブルクォートで囲む
     let env_file = paths::env_file_path()
-        .map(|p| format!("EnvironmentFile=-\"{}\"", p.display()))
+        .map(|p| environment_file_line(&p))
         .unwrap_or_default();
 
     format!(
@@ -1045,6 +1054,27 @@ mod tests {
 
         // 空白入りパスがダブルクォートで囲まれていること
         assert!(unit.contains("ExecStart=\"/opt/my programs/gyazo-mcp-server\""));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn systemd_environment_file_is_not_quoted() {
+        // systemd は `EnvironmentFile=-"..."` と `EnvironmentFile="-..."` を
+        // "path is not absolute, ignoring" として無視する。空白入りでも引用符なしで 1 つのパスとして読まれる
+        let line = environment_file_line(std::path::Path::new(
+            "/home/u/.config/gyazo-mcp-server/.env",
+        ));
+        assert_eq!(
+            line,
+            "EnvironmentFile=-/home/u/.config/gyazo-mcp-server/.env"
+        );
+
+        let spaced = environment_file_line(std::path::Path::new("/home/my user/.config/g/.env"));
+        assert_eq!(spaced, "EnvironmentFile=-/home/my user/.config/g/.env");
+
+        let unit = generate_systemd_unit(std::path::Path::new("/usr/bin/gyazo-mcp-server"));
+        assert!(!unit.contains("EnvironmentFile=-\""));
+        assert!(!unit.contains("EnvironmentFile=\""));
     }
 
     #[cfg(target_os = "macos")]
