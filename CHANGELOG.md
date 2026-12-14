@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.1 - 2026-12-14
+
+Linux の `service install` が書く systemd の unit の `EnvironmentFile=` を直しました。tool の定義と設定ファイルの形式は変わりません。
+
+### 修正
+
+- `service install` が書く unit の `EnvironmentFile=-"<.env のパス>"` から、パスを囲むダブルクォートを外しました（`EnvironmentFile=-<.env のパス>`）。systemd は、`-` のあとのダブルクォートを含む指定を `path is not absolute, ignoring` として無視するため、サービスから `.env`（OAuth クライアントの設定）が読まれていませんでした。`ExecStart=` は、空白入りのパスを 1 つの引数にするため、これまでどおりパス全体を囲みます。
+
+### 移行時の注意
+
+- 0.9.0 以前に `service install` で登録した Linux のサービスは、unit にダブルクォートが残っています。`.env` で OAuth クライアントの設定を渡している場合は、`gyazo-mcp-server service uninstall` のあとに `gyazo-mcp-server service install` を実行して、unit を作り直してください。
+
+### 変更内容
+
+- `rmcp` を 3.12.1 から 3.13.0 に、`serde` を 1.0.229 から 1.0.230 に、`serde_json` を 1.0.154 から 1.0.157 に更新しました。いずれも `Cargo.lock` のみの更新で、設定ファイルの形式や tool の定義は変わりません。
+
 ## 0.9.0 - 2026-12-09
 
 画像の内容を AI に確認させるための、`gyazo_download_image` と `gyazo_get_image` の `include_image` 引数を追加しました。既存のツールの戻り値や設定は変わりません。
